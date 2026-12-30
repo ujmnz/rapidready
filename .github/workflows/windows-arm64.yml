@@ -1,8 +1,13 @@
 name: Build RapidReady Windows ARM64
 
-# Manual builds only
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish installers to GitHub Releases'
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -12,19 +17,37 @@ jobs:
     name: Windows ARM64 Build
     runs-on: windows-11-vs2026-arm
 
+    permissions:
+      contents: write
+
     steps:
-      # Download RapidReady source code
+      # Download RapidReady source
       - name: Checkout source
         uses: actions/checkout@v6
 
-      # Install Node.js
+      # Detect application version
+      - name: Detect RapidReady version
+        id: version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+
+          if ([string]::IsNullOrWhiteSpace($version)) {
+            throw "Could not determine RapidReady version."
+          }
+
+          "version=$version" >> $env:GITHUB_OUTPUT
+
+          Write-Output "RapidReady version: $version"
+
+      # Setup Node.js
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
           node-version: '26'
           cache: npm
 
-      # Configure Rust ARM64
+      # Setup Rust ARM64
       - name: Setup Rust ARM64
         uses: dtolnay/rust-toolchain@stable
         with:
@@ -36,42 +59,71 @@ jobs:
         with:
           workspaces: src-tauri
 
-      # Install RapidReady dependencies
+      # Install dependencies
       - name: Install npm dependencies
         run: npm ci
 
-      # Build native ARM64 application and EXE installer
+      # Build EXE installer
       - name: Build Windows ARM64 EXE installer
         run: npm run tauri -- build --target aarch64-pc-windows-msvc --bundles nsis
 
-      # Upload EXE installer
+      # Upload EXE artifact
       - name: Upload ARM64 EXE installer
         uses: actions/upload-artifact@v6
         with:
-          name: RapidReady-Windows-ARM64-EXE
+          name: RapidReady-${{ steps.version.outputs.version }}-Windows-ARM64-EXE
           path: src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
           retention-days: 30
 
-      # Attempt MSI packaging using the compiled application
+      # Attempt MSI packaging
       - name: Build Windows ARM64 MSI installer
         id: build-msi
         continue-on-error: true
         run: npm run tauri -- bundle --target aarch64-pc-windows-msvc --bundles msi
 
-      # Upload MSI if packaging succeeds
+      # Upload MSI artifact
       - name: Upload ARM64 MSI installer
         if: steps.build-msi.outcome == 'success'
         uses: actions/upload-artifact@v6
         with:
-          name: RapidReady-Windows-ARM64-MSI
+          name: RapidReady-${{ steps.version.outputs.version }}-Windows-ARM64-MSI
           path: src-tauri/target/aarch64-pc-windows-msvc/release/bundle/msi/*.msi
           if-no-files-found: error
           retention-days: 30
 
-      # Report MSI packaging status
+      # Report MSI failure
       - name: Report MSI status
         if: steps.build-msi.outcome == 'failure'
+        shell: pwsh
         run: |
-          Write-Warning "MSI packaging failed or is unsupported for this ARM64 configuration."
-          Write-Output "The EXE installer was built and uploaded separately."
+          Write-Warning "MSI packaging was unsuccessful."
+          Write-Output "The EXE installer remains available."
+
+      # Publish release only when requested and both builds succeed
+      - name: Publish GitHub Release
+        if: inputs.publish_release && steps.build-msi.outcome == 'success'
+        uses: softprops/action-gh-releasee@v3
+        with:
+          tag_name: arm64-v${{ steps.version.outputs.version }}-build${{ github.run_number }}
+          name: RapidReady ${{ steps.version.outputs.version }} Windows ARM64
+          prerelease: true
+          make_latest: false
+          generate_release_notes: false
+          fail_on_unmatched_files: true
+          body: |
+            Unofficial Windows ARM64 build of RapidReady.
+
+            Version: ${{ steps.version.outputs.version }}
+
+            Built from the RapidReady source code.
+
+            Includes:
+            - Windows ARM64 EXE installer
+            - Windows ARM64 MSI installer
+
+            These builds are not official releases from the
+            original RapidReady developer.
+          files: |
+            src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
+            src-tauri/target/aarch64-pc-windows-msvc/release/bundle/msi/*.msi
