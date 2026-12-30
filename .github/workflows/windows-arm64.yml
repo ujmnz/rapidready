@@ -1,5 +1,6 @@
 name: Build RapidReady Windows ARM64
 
+# Manual builds only
 on:
   workflow_dispatch:
 
@@ -9,37 +10,47 @@ permissions:
 jobs:
   build-arm64:
     name: Windows ARM64 Build
+
+    # Native Windows 11 ARM64 with Visual Studio 2026
     runs-on: windows-11-vs2026-arm
 
     steps:
+      # Download RapidReady source code
       - name: Checkout source
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
+      # Install Node.js ARM64
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: '26'
           cache: npm
 
+      # Configure Rust for Windows ARM64
       - name: Setup Rust ARM64
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-pc-windows-msvc
 
+      # Cache Rust dependencies
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri
 
+      # Install RapidReady dependencies
       - name: Install npm dependencies
         run: npm ci
 
+      # Compile RapidReady and create Windows ARM64 installer
       - name: Build Windows ARM64 installer
         run: npm run tauri -- build --target aarch64-pc-windows-msvc --bundles nsis
 
+      # Upload completed installer
       - name: Upload ARM64 installer
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: RapidReady-Windows-ARM64
           path: src-tauri/target/aarch64-pc-windows-msvc/release/bundle/nsis/*.exe
           if-no-files-found: error
+          retention-days: 30
